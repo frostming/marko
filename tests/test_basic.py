@@ -189,6 +189,22 @@ class TestBasic:
     @pytest.mark.parametrize(
         "text, html",
         [
+            ("[a](/u\\\n)", '<a href="/u%5C">a</a>'),
+            ('[a](/u\\\n"t")', '<a href="/u%5C" title="t">a</a>'),
+            ('[a](/u\\ "t")', '<a href="/u%5C" title="t">a</a>'),
+            ("[a](/u\\\\)", '<a href="/u%5C">a</a>'),
+            ("[a](/u\\))", '<a href="/u)">a</a>'),
+            ("[r]: /u\\\n\n[r]", '<a href="/u%5C">r</a>'),
+            ('[r]: /u\\\n"t"\n\n[r]', '<a href="/u%5C" title="t">r</a>'),
+        ],
+    )
+    def test_backslash_before_whitespace_in_link_destination(self, text, html):
+        # A backslash is not an escape before whitespace, so it ends the destination.
+        assert marko.convert(text).strip() == f"<p>{html}</p>"
+
+    @pytest.mark.parametrize(
+        "text, html",
+        [
             (
                 '[x](/u\\&amp; "t\\&ouml;")',
                 '<p><a href="/u&amp;amp%3B" title="t&amp;ouml;">x</a></p>\n',
