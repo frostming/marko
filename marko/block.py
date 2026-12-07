@@ -302,7 +302,7 @@ class FencedCode(BlockElement):
             if line is None:
                 break
             source.consume()
-            m = re.match(r" {,3}(~+|`+)[^\n\S]*$", line, flags=re.MULTILINE)
+            m = re.match(r" {,3}(~+|`+)[ \t]*$", line, flags=re.MULTILINE)
             if m and parse_info.leading in m.group(1):
                 break
 
