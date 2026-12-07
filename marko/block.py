@@ -697,7 +697,10 @@ class LinkRefDef(BlockElement):
             return False
         i = inline_parser._parse_link_separator(text, link_label.end + 1)
         newline = text.find("\n", link_label.end + 1, i)
-        if newline >= 0 and cls._breaks_paragraph_at(source, newline + 1):
+        if newline >= 0 and (
+            cls._breaks_paragraph_at(source, newline + 1)
+            or Paragraph.is_setext_heading(text[newline + 1 :].split("\n", 1)[0])
+        ):
             # The destination is on the next line, which is not a continuation of
             # the paragraph that the definition is in
             return False

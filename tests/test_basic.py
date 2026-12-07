@@ -167,6 +167,20 @@ class TestBasic:
     def test_link_ref_def_destination_on_next_line(self, text):
         assert "<a href=" in marko.convert(text)
 
+    @pytest.mark.parametrize(
+        "text, html",
+        [
+            ("[foo]:\n---", "<h2>[foo]:</h2>"),
+            ("[foo]:\n--", "<h2>[foo]:</h2>"),
+            ("[foo]:\n===", "<h1>[foo]:</h1>"),
+            ("[foo]:\n- ", "<h2>[foo]:</h2>"),
+            ("[foo]:\n---\n\n[foo]", "<h2>[foo]:</h2>\n<p>[foo]</p>"),
+            ("[foo]:\n/url\n---", "<hr />"),
+        ],
+    )
+    def test_setext_underline_is_not_a_link_reference_destination(self, text, html):
+        assert marko.convert(text).strip() == html
+
     def test_cdata_html_block_ends_at_cdata_end(self):
         res = marko.convert("<![CDATA[\na > b\nc\n]]>\nfoo\n")
         assert res == "<![CDATA[\na > b\nc\n]]>\n<p>foo</p>\n"
