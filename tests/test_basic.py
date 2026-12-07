@@ -146,6 +146,23 @@ class TestBasic:
             "<blockquote>\n<p>b</p>\n</blockquote>\n</blockquote>\n"
         )
 
+    @pytest.mark.parametrize(
+        "text, html",
+        [
+            ("> \t- a", "<ul>\n<li>a</li>\n</ul>"),
+            ("> \t1. a", "<ol>\n<li>a</li>\n</ol>"),
+            ("> \t# a", "<h1>a</h1>"),
+            ("> \t---", "<hr />"),
+            ("> \t> a", "<blockquote>\n<p>a</p>\n</blockquote>"),
+            ("> \t```\n> x\n> ```", "<pre><code>x\n</code></pre>"),
+            ("> \t    a", "<pre><code>  a\n</code></pre>"),
+        ],
+    )
+    def test_tab_after_quote_marker_and_space(self, text, html):
+        # The tab starts at column 2, so it is worth only two columns of indentation.
+        expected = f"<blockquote>\n{html}\n</blockquote>"
+        assert marko.convert(text).strip() == expected
+
     def test_nested_containers_with_lazy_continuation(self):
         text = "> - a\n>   - b\nlazy\n> - c\n>\n>   para\n"
         assert marko.convert(text) == (

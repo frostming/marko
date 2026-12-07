@@ -120,7 +120,18 @@ class Source:
         pos = m.end()
         if pos == 0:
             return 0
-        return raw_index_of_column(line, pos)[0]
+        i, d = raw_index_of_column(line, pos)
+        # A tab that starts before the next tab stop is worth fewer than four
+        # columns, so it is not an indented code marker.
+        if (
+            i >= 0
+            and d == 0
+            and pos % 4
+            and line[i : i + 1] == "\t"
+            and line[i + 1 : i + 2] not in (" ", "\t")
+        ):
+            return i + 1
+        return i
 
     def expect_re(self, regexp: Pattern[str] | str) -> Match[str] | None:
         """Test against the given regular expression and returns the match object.
