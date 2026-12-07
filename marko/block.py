@@ -319,7 +319,7 @@ class ThematicBreak(BlockElement):
     """Horizontal rules: (----\n)"""
 
     priority = 8
-    pattern = re.compile(r" {,3}([-_*][^\n\S]*){3,}$\n?", flags=re.MULTILINE)
+    pattern = re.compile(r" {,3}([-_*][ \t]*){3,}$\n?", flags=re.MULTILINE)
 
     @classmethod
     def match(cls, source: Source) -> bool:
