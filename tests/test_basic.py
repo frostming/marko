@@ -105,17 +105,10 @@ class TestBasic:
     def test_lazy_lines_in_deep_quotes_scale_linearly_with_depth(self):
         # Each lazy line used to try every depth from the top, matching a prefix
         # as long as the depth at each one.
-        def best_of_three(depth):
-            text = ">" * depth + "a\n" + "b\n" * 2000
-            best = float("inf")
-            for _ in range(3):
-                start = time.perf_counter()
-                marko.convert(text)
-                best = min(best, time.perf_counter() - start)
-            return best
-
-        ratio = best_of_three(240) / best_of_three(40)
-        assert ratio < 10, f"6x the depth took {ratio:.1f}x the time"
+        lazy_lines = "a\n" + "b\n" * 2000
+        assert_scales_linearly(
+            marko.parse, ">" * 40 + lazy_lines, ">" * 240 + lazy_lines, limit=10
+        )
 
     @pytest.mark.parametrize("tail", ["x", "#", "\\#"])
     def test_atx_heading_with_long_space_run_scales_linearly(self, tail):
