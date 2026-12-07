@@ -420,7 +420,7 @@ class Paragraph(BlockElement):
 
     @staticmethod
     def is_setext_heading(line: str) -> bool:
-        return re.match(r" {,3}(=+|-+)[^\n\S]*$", line) is not None
+        return re.match(r" {,3}(=+|-+)[ \t]*$", line) is not None
 
     @classmethod
     def break_paragraph(cls, source: Source, lazy: bool = False) -> bool:

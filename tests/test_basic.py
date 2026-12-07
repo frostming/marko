@@ -120,6 +120,15 @@ class TestBasic:
         assert marko.convert(f"# foo{whitespace}#") == f"<h1>foo{whitespace}#</h1>\n"
         assert marko.convert("# foo\t#\t") == "<h1>foo</h1>\n"
 
+    @pytest.mark.parametrize("whitespace", [" ", "　", " ", "\v", "\f"])
+    @pytest.mark.parametrize("underline", ["===", "-"])
+    def test_setext_underline_ends_with_a_space_or_a_tab_only(
+        self, underline, whitespace
+    ):
+        text = f"a\n{underline}{whitespace}"
+        assert marko.convert(text) == f"<p>a\n{underline}{whitespace}</p>\n"
+        assert marko.convert(f"a\n{underline} \t").startswith("<h")
+
     @pytest.mark.parametrize(
         "text, paragraph",
         [
