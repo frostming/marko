@@ -14,6 +14,7 @@ from .renderer import Renderer
 if TYPE_CHECKING:
     from . import block, inline
 HARMFUL_PROTOCOLS = re.compile(r"^\s*(javascript|vbscript|data):", re.IGNORECASE)
+LONE_SURROGATE = re.compile("[\ud800-\udfff]")
 
 
 class HTMLRenderer(Renderer):
@@ -91,8 +92,11 @@ class HTMLRenderer(Renderer):
         return cast(str, element.children)
 
     def render_plain_text(self, element: Any) -> str:
-        if isinstance(element.children, str):
-            return self.escape_html(element.children)
+        # Elements from extensions, such as a footnote reference, may have no
+        # children; they have no plain text to contribute.
+        children = getattr(element, "children", "")
+        if isinstance(children, str):
+            return self.escape_html(children)
         return self.render_children(element)
 
     def render_link(self, element: inline.Link) -> str:
@@ -111,8 +115,10 @@ class HTMLRenderer(Renderer):
         url = self.escape_url(element.dest)
         render_func = self.render
         self.render = self.render_plain_text  # type: ignore
-        body = self.render_children(element)
-        self.render = render_func  # type: ignore
+        try:
+            body = self.render_children(element)
+        finally:
+            self.render = render_func  # type: ignore
         return template.format(url, body, title)
 
     def render_literal(self, element: inline.Literal) -> str:
@@ -138,7 +144,10 @@ class HTMLRenderer(Renderer):
         """
         Escape urls to prevent code injection craziness. (Hopefully.)
         """
-        escaped = html.escape(quote(html.unescape(raw), safe="/#:()*?=%@+,&"))
+        # A lone surrogate cannot be encoded as UTF-8; replace it with U+FFFD
+        # as the WHATWG URL parser does, instead of letting quote() raise.
+        url = LONE_SURROGATE.sub("�", html.unescape(raw))
+        escaped = html.escape(quote(url, safe="/#:()*?=%@+,&"))
         if HARMFUL_PROTOCOLS.match(escaped):
             return "#harmful-link"
         return escaped

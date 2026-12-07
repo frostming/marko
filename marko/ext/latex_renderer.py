@@ -5,12 +5,18 @@ LaTeX renderer
 from __future__ import annotations
 
 import logging
+import re
 from typing import Iterable
 
 from marko.helpers import MarkoExtension
 from marko.renderer import Renderer
 
 _logger = logging.getLogger(__name__)
+
+# A listings language name, optionally with a dialect: "Python", "C++", "[Sharp]C"
+_LISTINGS_LANGUAGE = re.compile(r"(?:\[[A-Za-z0-9+\-]+\])?[A-Za-z0-9+\-]+")
+# Characters that could end or escape a TeX argument holding a URL or a file name
+_URL_UNSAFE = re.compile(r"[\\{}^%#\s\x00-\x1f\x7f]")
 
 
 class LatexRendererMixin:
@@ -70,13 +76,17 @@ class LatexRendererMixin:
 
     def render_fenced_code(self, element):
         self._packages.add("listings")
-        language = self._escape_latex(element.lang)
-        return self._environment(
-            "lstlisting", element.children[0].children, [f"language={language}"]
+        options = []
+        if _LISTINGS_LANGUAGE.fullmatch(element.lang):
+            options.append(f"language={element.lang}")
+        elif element.lang:
+            _logger.warning("Ignoring unsupported code language %r", element.lang)
+        return self._verbatim_environment(
+            "lstlisting", element.children[0].children, options
         )
 
     def render_code_block(self, element):
-        return self._environment("verbatim", element.children[0].children)
+        return self._verbatim_environment("verbatim", element.children[0].children)
 
     def render_thematic_break(self, element):
         return "\\noindent\\rule{\\textwidth}{1pt}\n"
@@ -113,10 +123,10 @@ class LatexRendererMixin:
         if element.title:
             _logger.warning("Setting a title for links is not supported!")
         body = self.render_children(element)
-        return f"\\href{{{element.dest}}}{{{body}}}"
+        return f"\\href{{{self._escape_url(element.dest)}}}{{{body}}}"
 
     def render_auto_link(self, element):
-        return f"\\url{{{element.dest}}}"
+        return f"\\url{{{self._escape_url(element.dest)}}}"
 
     def render_link_ref_def(self, element):
         return ""
@@ -124,7 +134,7 @@ class LatexRendererMixin:
     def render_image(self, element):
         self._packages.add("graphicx")
         # TODO: check how alt (element.children) and element.title could be used!
-        return f"\\includegraphics{{{element.dest}}}"
+        return f"\\includegraphics{{{self._escape_url(element.dest)}}}"
 
     def render_html_block(self, element):
         _logger.warning("Rendering HTML is not supported!")
@@ -138,7 +148,7 @@ class LatexRendererMixin:
         definition = getattr(self.root_node, "footnotes", {}).get(element.label)
         if definition is None:
             # unmatched footnote reference, keep the marker as-is
-            return f"[^{element.label}]"
+            return self._escape_latex(f"[^{element.label}]")
         content = " ".join(self.render_children(definition).split())
         return f"\\footnote{{{content}}}"
 
@@ -169,6 +179,31 @@ class LatexRendererMixin:
         }
 
         return "".join(specials.get(s, s) for s in text)
+
+    @staticmethod
+    def _escape_url(url: str) -> str:
+        """Escape a URL or file name for the argument of ``\\href``, ``\\url`` or
+        ``\\includegraphics``: characters that could end the argument or start a
+        command are percent-encoded, then ``%`` and ``#`` are escaped.
+        """
+
+        def quote(m: re.Match[str]) -> str:
+            if m.group() in "%#":
+                return f"\\{m.group()}"
+            return "".join(f"\\%{b:02X}" for b in m.group().encode("utf-8"))
+
+        return _URL_UNSAFE.sub(quote, url)
+
+    @classmethod
+    def _verbatim_environment(
+        cls, env_name: str, content: str, options: Iterable[str] = ()
+    ) -> str:
+        """Put content verbatim in an environment. A verbatim environment ends at the
+        first ``\\end{<name>}`` in its body, which cannot be escaped there, so a
+        space is inserted to keep the body from ending it early.
+        """
+        end = re.compile(r"\\end(?=\{" + re.escape(env_name) + r"\})")
+        return cls._environment(env_name, end.sub(r"\\end ", content), options)
 
     @staticmethod
     def _environment(env_name: str, content: str, options: Iterable[str] = ()) -> str:

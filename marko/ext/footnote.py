@@ -30,21 +30,37 @@ class Document(block.Document):
 
 
 class FootnoteDef(block.BlockElement):
-    pattern = re.compile(r" {,3}\[\^([^\]]+)\]:[^\n\S]*(?=\S| {4})")
+    pattern = re.compile(r" {,3}\[\^([^\]\n]+)\]:[^\n\S]*(?=\S| {4})")
     priority = 6
 
-    def __init__(self, match):
+    def __init__(self, match, prefix=None):
         self.label = helpers.normalize_label(match.group(1))
-        self._prefix = re.escape(match.group())
+        self._prefix = re.escape(match.group()) if prefix is None else prefix
         self._second_prefix = r" {1,4}"
 
     @classmethod
     def match(cls, source):
-        return source.expect_re(cls.pattern)
+        m = source.expect_re(cls.pattern)
+        if m is None:
+            return None
+        # Prefixes are matched against the line with tabs expanded, so the prefix
+        # of the first line is the marker as it reads in that expanded line.
+        line = source.next_line(require_prefix=False)
+        source.match = m
+        expanded = line.expandtabs(4)
+        outer = helpers.compile_prefix(source.prefix).match(expanded)
+        start = outer.end() if outer else 0
+        end = len(line[: m.end() - source.pos].expandtabs(4))
+        marker = expanded[start:end]
+        # The rest of a tab the outer prefix ended inside counts as indentation.
+        if len(marker) - len(marker.lstrip(" ")) > 3:
+            return None
+        source.context.footnote_prefix = re.escape(marker)
+        return m
 
     @classmethod
     def parse(cls, source):
-        state = cls(source.match)
+        state = cls(source.match, source.context.footnote_prefix)
         with source.under_state(state):
             state.children = source.parser.parse_source(source)
         source.root.footnotes[state.label] = state
@@ -70,6 +86,12 @@ class FootnoteRendererMixin:
     def __init__(self):
         super().__init__()
         self.footnotes = []
+
+    def __enter__(self):
+        # Start each render with no labels, even if an earlier render on this
+        # instance raised before render_document could clear them.
+        self.footnotes = []
+        return super().__enter__()
 
     @helpers.render_dispatch(HTMLRenderer)
     def render_footnote_ref(self, element):

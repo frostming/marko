@@ -72,3 +72,17 @@ def test_load_illegal_extension_object():
 )
 def test_partition_by_spaces(text, expected):
     assert helpers.partition_by_spaces(text) == expected
+
+
+@pytest.mark.parametrize(
+    "prefix, merged",
+    [
+        (r" {1,4} {1,4}", r" {2,8}"),
+        (r"  {1,4}\  {,3}>", r" {3,9}>"),
+        (r" {1,4}[ ] {1,4}", r" {1,4}[ ] {1,4}"),
+        (r" {1,4} *", r" {1,4} *"),
+        (r"\\ ", r"\\ "),
+    ],
+)
+def test_compile_prefix_merges_space_runs(prefix, merged):
+    assert helpers.compile_prefix(prefix).pattern == merged

@@ -4,6 +4,7 @@ Extra elements
 
 from __future__ import annotations
 
+import heapq
 import itertools
 import re
 from typing import Any, cast
@@ -65,11 +66,18 @@ class Url(inline.AutoLink):
     www_pattern = re.compile(
         r"(?:^|(?<=[\s*_~(\uff00-\uffef]))(www\.([\w.\-]*?\.[\w.\-]+)[^<\s]*)"
     )
-    email_pattern = r"[\w.\-+]+@[\w.\-]*?\.[\w.\-]*[a-zA-Z0-9]"
     bare_pattern = re.compile(
         r"(?:^|(?<=[\s*_~(\uff00-\uffef]))((?:https?|ftp)://([\w.\-]*?\.[\w.\-]+)"
-        r"[^<\s]*|%s(?=[\s.<]|\Z))" % email_pattern
+        r"[^<\s]*)"
     )
+    # The domain is everything up to its first dot, then the longest run that
+    # ends with a letter or digit, so a failed match only rescans it once.
+    email_pattern = r"[\w.\-+]+@[\w\-]*\.[\w.\-]*[a-zA-Z0-9]"
+    _email = re.compile(r"(%s)(?=[\s.<]|\Z)" % email_pattern)
+    # A run of local part characters ending with an @, matched from its start.
+    _email_local = re.compile(r"(?<![\w.\-+])[\w.\-+]*@")
+    # A character after which an autolink may start.
+    _start_char = re.compile(r"[\s*_~(\uff00-\uffef]")
     priority = 5
 
     def __init__(self, match):
@@ -81,11 +89,46 @@ class Url(inline.AutoLink):
         return None
 
     @classmethod
+    def _find_emails(cls, text, urls):
+        """Find the email autolinks outside of the URL matches ``urls``.
+
+        An email may start at the beginning of the text or after a character in
+        ``_start_char``, which includes ``_``, a local part character. Trying it
+        from every such position would scan the same local part and domain again
+        and again, so each local part is tried only once, from its first
+        position where a link can start.
+        """
+        last_end = 0
+        urls = iter(urls)
+        url = next(urls, None)
+        for local in cls._email_local.finditer(text):
+            at = local.end() - 1
+            while url is not None and url.end() <= at:
+                url = next(urls, None)
+            if url is not None and url.start() <= at:
+                continue
+            start = max(local.start(), last_end)
+            if start > 0 and not cls._start_char.match(text, start - 1):
+                m = cls._start_char.search(text, start, at)
+                if m is None:
+                    continue
+                start = m.end()
+            match = cls._email.match(text, start)
+            if match:
+                last_end = match.end()
+                yield match
+
+    @classmethod
+    def _find_bare(cls, text):
+        urls = list(cls.bare_pattern.finditer(text))
+        return heapq.merge(urls, cls._find_emails(text, urls), key=lambda m: m.start())
+
+    @classmethod
     def find(cls, text, *, source):
         for match in itertools.chain(
-            cls.www_pattern.finditer(text), cls.bare_pattern.finditer(text)
+            cls.www_pattern.finditer(text), cls._find_bare(text)
         ):
-            domain = match.group(2)
+            domain = match.group(2) if match.re.groups > 1 else None
             if domain:
                 parts = domain.split(".")
                 if len(parts) < 2 or any("_" in p for p in parts[-2:]):
@@ -107,6 +150,11 @@ class Table(block.BlockElement):
     """A table element."""
 
     _prefix = ""
+    #: The most empty cells a document may get by padding short table rows to
+    #: the header's width, the same limit as cmark-gfm. A short row past it ends
+    #: the table, so that a wide header and many one-cell rows can't blow up
+    #: the output.
+    MAX_AUTOCOMPLETED_CELLS = 0x80000
 
     def __init__(self, children: list[TableRow], delimiters: list[str]) -> None:
         self.children = children
@@ -127,7 +175,7 @@ class Table(block.BlockElement):
         if not TableRow.match(source) or source.context.is_delimiter:
             return False
         head_span = source.context.row_span
-        if TableRow.splitter.search(source.next_line()) is None:
+        if TableRow.pipe.search(source.next_line()) is None:
             return False
         # consume the first row, we don't use source.consume() here
         # because that may unexpectedly update the line prefix.
@@ -176,6 +224,11 @@ class Table(block.BlockElement):
                         break
                 else:
                     if TableRow.match(source):
+                        padded = getattr(source.context, "autocompleted_cells", 0)
+                        padded += max(rv.num_of_cols - len(source.context.cells), 0)
+                        if padded > cls.MAX_AUTOCOMPLETED_CELLS:
+                            break
+                        source.context.autocompleted_cells = padded
                         rv.children.append(TableRow.parse(source))
                         continue
                 break
@@ -187,6 +240,7 @@ class TableRow(block.BlockElement):
     """A table row element."""
 
     splitter = re.compile(r"\s*(?<!\\)\|\s*")
+    pipe = re.compile(r"(?<!\\)\|")
     delimiter = re.compile(r":?-+:?")
     virtual = True
 
@@ -205,10 +259,14 @@ class TableRow(block.BlockElement):
         parts = []
         starts = []
         last = 0
-        for m in cls.splitter.finditer(stripped):
-            parts.append(stripped[last : m.start()])
+        # Same as splitting by `splitter`, which takes quadratic time on a long
+        # whitespace run: find the pipes, then strip the whitespace around them.
+        for m in cls.pipe.finditer(stripped):
+            parts.append(stripped[last : m.start()].rstrip())
             starts.append(line_start + leading + last)
             last = m.end()
+            while last < len(stripped) and stripped[last].isspace():
+                last += 1
         parts.append(stripped[last:])
         starts.append(line_start + leading + last)
         if parts and not parts[0]:

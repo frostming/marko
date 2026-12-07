@@ -2,13 +2,16 @@ from __future__ import annotations
 
 import html
 import re
+import sys
 import textwrap
+import time
 
 import pytest
 
 import marko
 from marko import block
 from marko.ast_renderer import ASTRenderer, XMLRenderer
+from marko.element import Element
 from marko.md_renderer import MarkdownRenderer
 from marko.source import Source
 from tests.normalize import normalize_html
@@ -39,11 +42,108 @@ class TestBasic:
 
         assert_scales_linearly(marko.convert, make(2000), make(8000))
 
+    @pytest.mark.parametrize(
+        "template",
+        [
+            "{n:*a}{n:]}",  # closing brackets with no opener, after emphasis
+            "{n:[}{n:*a}{n:]}",  # each closing bracket meets an opener behind emphasis
+            "{n:[}{n:[a](b)}",  # each link deactivates the openers before it
+        ],
+    )
+    def test_closing_brackets_after_delimiters_scale_linearly(self, template):
+        def make(n):
+            return re.sub(r"\{n:(.*?)\}", lambda m: m.group(1) * n, template)
+
+        def best_of_three(n):
+            best = float("inf")
+            for _ in range(3):
+                start = time.perf_counter()
+                marko.convert(make(n))
+                best = min(best, time.perf_counter() - start)
+            return best
+
+        ratio = best_of_three(6000) / best_of_three(1500)
+        assert ratio < 8, f"4x the brackets took {ratio:.1f}x the time"
+
+    def test_reference_link_expansion_is_limited(self):
+        # One long definition used many times would make output quadratic in
+        # the input; past a limit on the expanded size, references stay text.
+        url = "/" + "x" * 50000
+        text = f"[a]: {url}\n\n" + "[a]" * 2000
+        html = marko.convert(text)
+        assert len(html) < 2_000_000  # it was 50 MB
+        assert html.startswith(f'<p><a href="{url}">a</a>')
+        assert html.endswith("[a][a]</p>\n")
+        # Ordinary use of references is well within the limit.
+        short = '[a]: /a-long-path/to/some/page.html "With a title"\n\n'
+        assert marko.convert(short + "[a] " * 10000).count("<a href=") == 10000
+
     def test_link_destination_paren_nesting_limit(self):
         nested = "(" * 32 + ")" * 32
         assert f'href="{nested}"' in marko.convert(f"[a]({nested})")
         too_deep = "(" * 33 + ")" * 33
         assert "<a" not in marko.convert(f"[a]({too_deep})")
+
+    def test_space_run_after_a_newline_scales_linearly(self):
+        def best_of_three(n):
+            best = float("inf")
+            for _ in range(3):
+                start = time.perf_counter()
+                marko.convert("a\nb" + " " * n + "c")
+                best = min(best, time.perf_counter() - start)
+            return best
+
+        ratio = best_of_three(16000) / best_of_three(4000)
+        assert ratio < 8, f"4x the spaces took {ratio:.1f}x the time"
+
+    def test_line_breaks_after_spaces_and_backslashes(self):
+        text = "a \nb  \nc\\  \nd \\\ne\\\\\nf\ng   \\\nh"
+        assert marko.convert(text) == (
+            "<p>a\nb<br />\nc\\<br />\nd <br />\ne\\\nf\ng   <br />\nh</p>\n"
+        )
+
+    def test_lazy_lines_in_deep_quotes_scale_linearly_with_depth(self):
+        # Each lazy line used to try every depth from the top, matching a prefix
+        # as long as the depth at each one.
+        def best_of_three(depth):
+            text = ">" * depth + "a\n" + "b\n" * 2000
+            best = float("inf")
+            for _ in range(3):
+                start = time.perf_counter()
+                marko.convert(text)
+                best = min(best, time.perf_counter() - start)
+            return best
+
+        ratio = best_of_three(240) / best_of_three(40)
+        assert ratio < 10, f"6x the depth took {ratio:.1f}x the time"
+
+    @pytest.mark.parametrize("tail", ["x", "#", "\\#"])
+    def test_atx_heading_with_long_space_run_scales_linearly(self, tail):
+        def best_of_three(text):
+            best = float("inf")
+            for _ in range(3):
+                start = time.perf_counter()
+                marko.convert(text)
+                best = min(best, time.perf_counter() - start)
+            return best
+
+        ratio = best_of_three("#" + " " * 32000 + tail) / best_of_three(
+            "#" + " " * 8000 + tail
+        )
+        assert ratio < 8, f"4x the spaces took {ratio:.1f}x the time"
+
+    @pytest.mark.parametrize(
+        "text, html",
+        [
+            ("# a  b  #  ", "<h1>a  b</h1>\n"),
+            ("#  #", "<h1></h1>\n"),
+            ("# a#  ", "<h1>a#</h1>\n"),
+            ("# a \\#  ", "<h1>a #</h1>\n"),
+            ("#\t\ta # # \t", "<h1>a #</h1>\n"),
+        ],
+    )
+    def test_atx_heading_closing_sequence(self, text, html):
+        assert marko.convert(text) == html
 
     def test_quote_marker_takes_the_following_space(self):
         # The space after ">" belongs to the marker, so "  > b" is not indented
@@ -59,6 +159,24 @@ class TestBasic:
             "<blockquote>\n<ul>\n<li>\n<p>a</p>\n<ul>\n<li>b\nlazy</li>\n</ul>\n"
             "</li>\n<li>\n<p>c</p>\n<p>para</p>\n</li>\n</ul>\n</blockquote>\n"
         )
+
+    @pytest.mark.parametrize(
+        "text, html",
+        [
+            # The tab after ">" leaves 2 columns, so "  >" is indented 4 columns.
+            (">\t  >", "<blockquote>\n<pre><code>&gt;\n</code></pre>\n</blockquote>\n"),
+            (">\t >", "<blockquote>\n<blockquote>\n</blockquote>\n</blockquote>\n"),
+            (
+                "- >\t  >",
+                "<ul>\n<li>\n<blockquote>\n<blockquote>\n</blockquote>\n"
+                "</blockquote>\n</li>\n</ul>\n",
+            ),
+        ],
+    )
+    def test_quote_marker_after_partly_consumed_tab(self, text, html):
+        # It used to open a quote that could not match its own first line, and the
+        # parse looped forever.
+        assert marko.convert(text) == html
 
     def test_link_ref_defs_in_list_items_still_resolve(self):
         text = "".join(f"- [l{i}]: /u{i}\n" for i in range(50)) + "\n[l0] [l49]\n"
@@ -254,6 +372,42 @@ class TestBasic:
     )
     def test_inline_declaration(self, html):
         assert marko.convert(f"a {html} b") == f"<p>a {html} b</p>\n"
+
+    def test_error_in_image_alt_text_does_not_break_renderer(self):
+        markdown = marko.Markdown()
+        doc = markdown.parse("![alt](/a.png)\n")
+
+        def fail(element):
+            raise ValueError("render failed")
+
+        markdown.renderer.render_plain_text = fail  # type: ignore[method-assign]
+        with pytest.raises(ValueError):
+            markdown.render(doc)
+        assert markdown.convert("*hi*\n") == "<p><em>hi</em></p>\n"
+
+    @pytest.mark.parametrize(
+        "text", ["[a](\ud800)", "![a](/x\udc00y)", "<http://x/\ud800>"]
+    )
+    def test_lone_surrogate_in_link_destination(self, text):
+        assert "%EF%BF%BD" in marko.convert(text)
+
+    def test_repr_without_objprint_visits_each_element_once(self, monkeypatch):
+        monkeypatch.setitem(sys.modules, "objprint", None)
+        doc = marko.parse("> " * 16 + "a\n")
+        calls = 0
+        original_repr = Element.__repr__
+
+        def counting_repr(self):
+            nonlocal calls
+            calls += 1
+            return original_repr(self)
+
+        monkeypatch.setattr(Element, "__repr__", counting_repr)
+        result = repr(doc)
+        # Document, 16 quotes, a paragraph and its raw text
+        assert calls == 19
+        assert result.count("<Quote children=[") == 16
+        assert "<RawText children='a'>" in result
 
     def test_xml_renderer(self):
         text = "[Overview](#overview)\n\n* * *"

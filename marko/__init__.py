@@ -24,7 +24,7 @@ if TYPE_CHECKING:
     from .block import Document
     from .parser import ElementType
 
-__version__ = "2.2.5"
+__version__ = "2.2.6"
 
 
 class SetupDone(Exception):

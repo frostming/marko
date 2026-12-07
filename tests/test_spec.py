@@ -134,6 +134,13 @@ GFM_IGNORE = [
     "emphasis_and_strong_emphasis_115",
     "emphasis_and_strong_emphasis_116",
     "emphasis_and_strong_emphasis_118",
+    # Written without the tagfilter extension, which escapes these <script>
+    # and <style> tags; see TestGFMLimits.test_tagfilter_* in test_ext.py.
+    "html_blocks_023",
+    "html_blocks_024",
+    "html_blocks_025",
+    "html_blocks_028",
+    "html_blocks_030",
 ]
 
 GFM_CASES = [

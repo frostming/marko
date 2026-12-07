@@ -1,3 +1,5 @@
+import time
+
 import pytest
 
 from marko import Markdown
@@ -26,6 +28,76 @@ class TestFootnote:
         result = self.markdown(f"Example[^{label}]\n\n[^{label}]: {body}\n")
         assert f'id="fnref-{escaped}"' in result
         assert f'<a href="#fnref-{escaped}" class="footnote">' in result
+
+    def test_footnote_ref_in_image_alt_text(self):
+        result = self.markdown("![a[^x]b](/img.png)\n\n[^x]: note\n")
+        assert '<img src="/img.png" alt="ab" />' in result
+
+    def test_failed_render_does_not_leave_footnote_labels(self):
+        doc = self.markdown.parse("a[^x]\n\n![alt](/a.png)\n\n[^x]: note\n")
+
+        def fail(element):
+            raise ValueError("render failed")
+
+        self.markdown.renderer.render_image = fail
+        with pytest.raises(ValueError):
+            self.markdown.render(doc)
+        del self.markdown.renderer.render_image
+
+        result = self.markdown("b[^y]\n\n[^y]: other\n")
+        assert '<a href="#fn-y">1</a>' in result
+        assert 'id="fn-x"' not in result
+
+    @pytest.mark.parametrize("sep", ["\t", " \t", "  "])
+    def test_footnote_def_with_tab_after_marker(self, sep):
+        # The prefix used to be the raw marker text, which never matches the line
+        # with tabs expanded, and the parse looped forever.
+        result = self.markdown(f"x[^a]\n\n[^a]:{sep}b\n\tc\n")
+        assert "<p>b\nc" in result
+
+    def test_footnote_label_does_not_cross_lines(self):
+        # A footnote definition starts on one line; this is a link reference
+        # definition instead. It used to loop forever.
+        result = self.markdown("[^a\nb]: c\n\nx[^a\nb]\n")
+        assert result == '<p>x<a href="c">^a\nb</a></p>\n'
+
+    @pytest.mark.parametrize(
+        "make, depth",
+        [
+            (lambda d: "[^a]: " * d + "b\n\n[^a]\n", 24),
+            (lambda d: "[^a]: - " * d + "b\n\n" + "   " * d + "c\n\n[^a]\n", 16),
+        ],
+    )
+    def test_nested_footnote_defs_scale_polynomially(self, make, depth):
+        # Each level's continuation prefix " {1,4}" used to be retried in every
+        # split of the spaces between levels, exponential in the depth.
+        def best_of_three(d):
+            best = float("inf")
+            for _ in range(3):
+                start = time.perf_counter()
+                self.markdown(make(d))
+                best = min(best, time.perf_counter() - start)
+            return best
+
+        ratio = best_of_three(depth * 2) / best_of_three(depth)
+        assert ratio < 8, f"2x the depth took {ratio:.1f}x the time"
+
+    @pytest.mark.parametrize("char", ["a", "\t"])
+    def test_long_label_with_nested_lists_scales_linearly(self, char):
+        # Mapping a prefix end back into the line used to expand every slice of
+        # the line, once per nested level.
+        def best_of_three(n):
+            best = float("inf")
+            for i in range(3):
+                # A new label each time, so no cached prefix match is reused.
+                text = f"[^{i}{char * n}]: " + "- " * 100 + "x\n"
+                start = time.perf_counter()
+                self.markdown(text)
+                best = min(best, time.perf_counter() - start)
+            return best
+
+        ratio = best_of_three(4000) / best_of_three(1000)
+        assert ratio < 8, f"4x the label took {ratio:.1f}x the time"
 
     def test_non_footnote(self):
         result = self.markdown("foo[^1]")
@@ -111,6 +183,44 @@ class TestCodeHilite:
     def test_render_code_block_with_extra(self):
         content = '```python filename="test.py"\nprint("hello")\n```'
         assert '<span class="filename">test.py</span>' in self.markdown(content)
+
+    def test_info_string_cannot_write_files(self, tmp_path):
+        target = tmp_path / "written.css"
+        content = f'```python full=true,cssfile="{target}"\nprint("hello")\n```'
+        result = self.markdown(content)
+        assert not target.exists()
+        assert "<html" not in result
+
+    @pytest.mark.parametrize(
+        "extra",
+        [
+            'title="<script>"',
+            'prestyles="\\"><script>"',
+            'classprefix="<x>"',
+            'cssclass="<x>"',
+            'filename="<script>"',
+            "linenostep=0",
+            "linenos=true,linenostep=0",
+            pytest.param("hl_lines=" + "9" * 5000, id="huge-int"),
+            pytest.param("hl_lines=" + "[" * 10000, id="deep-nesting"),
+            'hl_lines="1 x"',
+        ],
+    )
+    def test_info_string_options_are_checked(self, extra):
+        content = f'```python {extra}\nprint("hello")\n```'
+        result = self.markdown(content)
+        assert '<div class="highlight">' in result
+        assert "<script>" not in result
+        assert "<x>" not in result
+
+    def test_info_string_allowed_options(self):
+        content = (
+            '```python linenos="table",hl_lines=[2],linenostart=3\n' "a = 1\nb = 2\n```"
+        )
+        result = self.markdown(content)
+        assert '<table class="highlighttable">' in result
+        assert '<span class="hll">' in result
+        assert ">3<" in result.replace(" ", "")
 
 
 class TestGFMAlert:
@@ -207,3 +317,122 @@ class TestGFMTableLlistElement:
         html = Markdown(extensions=["gfm"])
         assert html(rerendered) == html(text)
         assert self.md_md(rerendered) == rerendered
+
+
+class TestGFMTable:
+    def setup_method(self):
+        from marko.ext.gfm import gfm
+
+        self.gfm = gfm
+
+    @pytest.mark.parametrize(
+        "template",
+        ["a{ws}b", "a{ws}b|", "|a{ws}b|\n|-|\n", "|a|\n|-|\n|a{ws}b\n"],
+    )
+    def test_whitespace_run_in_row_scales_linearly(self, template):
+        import time
+
+        def best_of_three(text):
+            best = float("inf")
+            for _ in range(3):
+                start = time.perf_counter()
+                self.gfm.convert(text)
+                best = min(best, time.perf_counter() - start)
+            return best
+
+        small = template.format(ws=" " * 5000)
+        large = template.format(ws=" " * 20000)
+        ratio = best_of_three(large) / best_of_three(small)
+        assert ratio < 8, f"4x the whitespace took {ratio:.1f}x the time"
+
+    def test_cells_are_stripped(self):
+        html = self.gfm.convert("| a \\| b |\tc\t|\n|-|-|\n|  x  |  |\n")
+        assert "<th>a | b</th>" in html
+        assert "<th>c</th>" in html
+        assert "<td>x</td>" in html
+        assert "<td></td>" in html
+
+
+class TestGFMLimits:
+    def setup_method(self):
+        self.md_html = Markdown(extensions=["gfm"])
+
+    def test_table_padding_is_capped(self, monkeypatch):
+        from marko.ext.gfm.elements import Table
+
+        monkeypatch.setattr(Table, "MAX_AUTOCOMPLETED_CELLS", 4)
+        text = "|a|b|c|\n|-|-|-|\n|x|\n|y|\n|z|\n"
+        html = self.md_html(text)
+        # The third short row would pad past the cap, so the table ends there.
+        assert html.count("<td></td>") == 4
+        assert html.endswith("</tbody></table><p>|z|</p>\n")
+        # The count is per document.
+        assert self.md_html(text) == html
+
+    def test_wide_table_with_short_rows_is_bounded(self):
+        from marko.ext.gfm.elements import Table
+
+        cols = 800
+        text = "|" + "a|" * cols + "\n|" + "-|" * cols + "\n" + "x\n" * cols
+        html = self.md_html(text)
+        assert html.count("<td></td>") <= Table.MAX_AUTOCOMPLETED_CELLS
+
+    @pytest.mark.parametrize(
+        "text, html",
+        [
+            ("!foo_bar@x.com", '!foo_<a href="mailto:bar@x.com">bar@x.com</a>'),
+            ("a@b.c_d@e.com", 'a@b.c_<a href="mailto:d@e.com">d@e.com</a>'),
+            ("a@b_c.d.x@e.com", '<a href="mailto:a@b_c.d">a@b_c.d</a>.x@e.com'),
+            (
+                "http://a.com/x_y@b.com z_w@c.org",
+                '<a href="http://a.com/x_y@b.com">http://a.com/x_y@b.com</a> '
+                '<a href="mailto:z_w@c.org">z_w@c.org</a>',
+            ),
+        ],
+    )
+    def test_email_autolink_start(self, text, html):
+        assert self.md_html(text) == f"<p>{html}</p>\n"
+
+    def test_email_autolink_scales_linearly(self):
+        def best_of_three(n):
+            text = "a_." * n + "@" + "a_." * n + "-"
+            best = float("inf")
+            for _ in range(3):
+                start = time.perf_counter()
+                self.md_html(text)
+                best = min(best, time.perf_counter() - start)
+            return best
+
+        ratio = best_of_three(400) / best_of_three(100)
+        assert ratio < 8, f"4x the text took {ratio:.1f}x the time"
+
+    @pytest.mark.parametrize(
+        "text, html",
+        [
+            ("<title>\n<title>\n", "&lt;title>\n&lt;title>\n"),
+            (
+                "<style>p{color:red;}</style>\n*foo*\n",
+                "&lt;style>p{color:red;}&lt;/style>\n<p><em>foo</em></p>\n",
+            ),
+            (
+                "<div>\n  <SCRIPT>x</Script>\n</div>\n",
+                "<div>\n  &lt;SCRIPT>x&lt;/Script>\n</div>\n",
+            ),
+            ("a <xmp>b</xmp> <em>c</em>\n", "<p>a &lt;xmp>b&lt;/xmp> <em>c</em></p>\n"),
+        ],
+    )
+    def test_tagfilter_opening_and_closing_tags(self, text, html):
+        assert self.md_html(text) == html
+
+    def test_tagfilter_scales_linearly(self):
+        def best_of_three(n):
+            text = "<div>" + " " * n + "x\n"
+            best = float("inf")
+            for _ in range(3):
+                start = time.perf_counter()
+                self.md_html(text)
+                best = min(best, time.perf_counter() - start)
+            return best
+
+        ratio = best_of_three(16000) / best_of_three(4000)
+        assert ratio < 8, f"4x the spaces took {ratio:.1f}x the time"

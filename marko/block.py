@@ -11,7 +11,13 @@ from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
 from . import inline, inline_parser, patterns
 from .element import Element, _SourceMap
-from .helpers import find_next, normalize_label, partition_by_spaces
+from .helpers import (
+    compile_prefix,
+    find_next,
+    normalize_label,
+    partition_by_spaces,
+    raw_index_of_column,
+)
 
 if TYPE_CHECKING:
     from .source import Source
@@ -146,8 +152,13 @@ class Heading(BlockElement):
     """Heading element: (### Hello\n)"""
 
     priority = 6
+    # The lazy content grows by a whole run of spaces or one other character at a
+    # time. It never ends inside a run of spaces, and growing it one space at a
+    # time would rescan the rest of the run for the closing sequence at each step,
+    # quadratic in the length of the run.
     pattern = re.compile(
-        r" {0,3}(#{1,6})((?=[ \t])[^\n]*?|[ \t]*)(?:(?<=[ \t])(?<!\\)#+)?[ \t]*$\n?",
+        r" {0,3}(#{1,6})((?=[ \t])(?:[ \t]+(?![ \t])|[^ \t\n])*?|[ \t]*)"
+        r"(?:(?<=[ \t])(?<!\\)#+)?[ \t]*$\n?",
         flags=re.MULTILINE,
     )
     breaks_paragraph = True
@@ -246,19 +257,18 @@ class CodeBlock(BlockElement):
 
     @staticmethod
     def strip_prefix(line: str, prefix: str) -> str:
-        match = re.match(prefix, line.expandtabs(4))
+        match = compile_prefix(prefix).match(line.expandtabs(4))
         if not match:
             return ""
-        end = match.end()
-        for i in range(len(line)):
-            expanded = line[: i + 1].expandtabs(4)
-            if len(expanded) < end:
-                continue
-            d = len(expanded) - end
-            if d == 0:
-                return line[i + 1 :]
-            return expanded[-d:] + line[i + 1 :]
-        return ""
+        i, d = raw_index_of_column(line, match.end())
+        if i < 0:
+            return ""
+        if d == 0:
+            return line[i:]
+        if line[i - 1] == "\t":
+            # The part of the tab beyond the prefix is kept as spaces.
+            return " " * d + line[i:]
+        return line[i - 1 :]
 
 
 class FencedCode(BlockElement):
@@ -485,6 +495,21 @@ class Paragraph(BlockElement):
             else:
                 # check lazy continuation, store the previous state stack
                 states = source._states[:]
+                # Drop the states whose prefixes cannot match the line at once: if
+                # the prefix of the first k states matches, so does that of the
+                # first k - 1, so the deepest match can be found by bisection
+                # instead of trying every depth from the top.
+                whole_line = source.next_line(require_prefix=False)
+                low, high = 1, len(states) - 1
+                while low < high:
+                    mid = (low + high + 1) // 2
+                    prefix = "".join(s._prefix for s in states[:mid])
+                    if source.match_prefix(prefix, whole_line) >= 0:
+                        low = mid
+                    else:
+                        high = mid - 1
+                while len(source._states) > low + 1:
+                    source.pop_state()
                 while len(source._states) > 1:
                     source.pop_state()
                     next_line = source.next_line()
@@ -516,7 +541,18 @@ class Quote(BlockElement):
 
     @classmethod
     def match(cls, source: Source) -> Match[str] | None:
-        return source.expect_re(r" {,3}>")
+        m = source.expect_re(r" {,3}>")
+        if m is None:
+            return None
+        # When the enclosing prefix ends inside a tab, the rest of that tab is not
+        # part of the text matched above, and the ">" may sit too far in to open a
+        # quote. Refuse it then, or the quote could not read its own first line and
+        # the parse would never advance.
+        line = source.next_line(require_prefix=False)
+        source.match = m
+        if source.match_prefix(source.prefix + cls._prefix, line) < 0:
+            return None
+        return m
 
     @classmethod
     def parse(cls, source: Source) -> Quote:
@@ -630,7 +666,7 @@ class ListItem(BlockElement):
             return False
         next_line = source.next_line(False).expandtabs(4)
         prefix_pos = 0
-        m = re.match(source.prefix, next_line)
+        m = compile_prefix(source.prefix).match(next_line)
         if m is not None:
             prefix_pos = m.end()
         indent, bullet, mid, _ = cls.parse_leading(next_line.rstrip(), prefix_pos)

@@ -128,24 +128,31 @@ class LineBreak(InlineElement):
     @classmethod
     def find(cls, text: str, *, source: Source) -> Iterator[_Match]:
         """This method should return an iterable containing matches of this element."""
-        # HACK: short circuit to avoid quadratic runtime when text doesn't have a linebreak.
-        # ideally the regex pattern should be rewritten, but this works for now.
-        # see issue #219
-        if "\n" not in text:
-            return iter(())
-        return cls._find_breaks(text, source)
-
-    @classmethod
-    def _find_breaks(cls, text: str, source: Source) -> Iterator[_Match]:
-        for match in super().find(text, source=source):
-            if match.group(1) == "\\":
-                body = text[: match.start(1)]
-                if (len(body) - len(body.rstrip("\\"))) % 2:
-                    # The backslash is itself escaped, so only the newline
-                    # remains and it is a soft line break.
-                    yield cls._SOFT.match(text, match.end() - 1)  # type: ignore
-                    continue
-            yield match
+        # Searching with the pattern would try ` *` at every space of a run
+        # that is not followed by a newline, which is quadratic in the run
+        # length (issue #219). Find each newline instead, step back over the
+        # spaces or the backslash before it, and match the pattern from there.
+        pattern = re.compile(cls.pattern)
+        last = len(text) - 1
+        i = text.find("\n")
+        while 0 <= i < last:
+            start = i
+            break_pattern = pattern
+            while start > 0 and text[start - 1] == " ":
+                start -= 1
+            if start == i and i > 0 and text[i - 1] == "\\":
+                start -= 1
+                backslashes = start
+                while backslashes > 0 and text[backslashes - 1] == "\\":
+                    backslashes -= 1
+                if (start - backslashes) % 2:
+                    # The backslash is escaped, leaving only a soft break.
+                    start = i
+                    break_pattern = cls._SOFT
+            match = break_pattern.match(text, start)
+            if match:
+                yield match
+            i = text.find("\n", i + 1)
 
 
 class InlineHTML(InlineElement):

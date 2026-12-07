@@ -9,6 +9,7 @@ from re import Match, Pattern
 from typing import TYPE_CHECKING, cast, overload
 
 from marko.block import BlockElement, Document
+from marko.helpers import compile_prefix, raw_index_of_column
 
 if TYPE_CHECKING:
     from typing import Literal
@@ -110,18 +111,16 @@ class Source:
         return the position of the end of prefix.
         If the prefix is not matched, return -1.
         """
-        m = re.match(prefix, line.expandtabs(4))
+        pattern = compile_prefix(prefix)
+        m = pattern.match(line.expandtabs(4))
         if not m:
-            if re.match(prefix, line.expandtabs(4).replace("\n", " " * 99 + "\n")):
+            if pattern.match(line.expandtabs(4).replace("\n", " " * 99 + "\n")):
                 return len(line) - 1
             return -1
         pos = m.end()
         if pos == 0:
             return 0
-        for i in range(1, len(line) + 1):
-            if len(line[:i].expandtabs(4)) >= pos:
-                return i
-        return -1  # pragma: no cover
+        return raw_index_of_column(line, pos)[0]
 
     def expect_re(self, regexp: Pattern[str] | str) -> Match[str] | None:
         """Test against the given regular expression and returns the match object.

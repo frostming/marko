@@ -128,7 +128,7 @@ class MarkdownRenderer(Renderer):
         children: Sequence[Any],
         escape_text: Callable[[str], str] | None = None,
     ) -> str:
-        parts = []
+        parts: list[str] = []
         line_start = False
         for index, child in enumerate(children):
             text = self.render(child)

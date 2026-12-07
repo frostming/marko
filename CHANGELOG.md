@@ -1,3 +1,26 @@
+## v2.2.6(2026-12-07)
+
+### Security
+
+- Reject unsafe formatter options supplied by Markdown documents to the `codehilite` extension.
+- Harden `LatexRenderer` against LaTeX injection through code blocks, fence languages, and link or image destinations.
+- Prevent parser hangs and excessive resource use in block quotes, footnotes, nested containers, headings, line breaks, links, and GFM autolinks, tables, and HTML tag filtering.
+- Bound expansion of reference links and empty GFM table cells, and avoid repeated work when representing nested elements without `objprint`.
+- Reset footnote state and restore image rendering state after rendering errors so subsequent documents render correctly.
+
+### Changed
+
+- Add support for Python 3.15 and drop support for Python 3.9. [#301](https://github.com/frostming/marko/pull/301)
+- Speed up renderer dispatch and reduce parsing work for plain text and block container prefixes. [#309](https://github.com/frostming/marko/pull/309), [#314](https://github.com/frostming/marko/pull/314), [#308](https://github.com/frostming/marko/pull/308)
+
+### Fixed
+
+- Preserve list and block quote nesting, code blocks and spans, hard line breaks, footnote indentation, and autolink text when re-rendering Markdown.
+- Escape continuation-line block markers and inline delimiters when needed to preserve Markdown structure on reparse.
+- Improve CommonMark parsing for headings, HTML declarations, link reference definitions, escaped backticks, and Unicode whitespace.
+- Render footnotes using native LaTeX footnotes. [#300](https://github.com/frostming/marko/pull/300)
+- Report unknown CLI extensions with a concise error. [#311](https://github.com/frostming/marko/pull/311)
+
 ## v2.2.5(2026-10-27)
 
 ### Fixed

@@ -10,11 +10,7 @@ from marko.md_renderer import MarkdownRenderer
 
 class GFMRendererMixin:
     tagfilter = re.compile(
-        r"<(title|textarea|style|xmp|iframe|noembed|noframes|script|plaintext)",
-        flags=re.I,
-    )
-    tagfilter_no_open = re.compile(
-        r"(?<!^)( *)<(title|textarea|style|xmp|iframe|noembed|noframes|script|plaintext)",
+        r"<(/?(?:title|textarea|style|xmp|iframe|noembed|noframes|script|plaintext))",
         flags=re.I,
     )
 
@@ -54,7 +50,7 @@ class GFMRendererMixin:
 
     @render_dispatch(HTMLRenderer)
     def render_html_block(self, element):
-        return self.tagfilter_no_open.sub(r"\1&lt;\2", element.body)
+        return self.tagfilter.sub(r"&lt;\1", element.body)
 
     @render_dispatch(HTMLRenderer)
     def render_table(self, element):

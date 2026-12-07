@@ -36,10 +36,32 @@ ASCII_CONTROL = "".join(chr(i) for i in range(32)) + chr(127)
 MAX_LINK_DEST_PAREN_DEPTH = 32
 # A bracket that is not escaped by a backslash
 _UNESCAPED_BRACKET = re.compile(r"(?<!\\)(?:\\\\)*[\[\]]")
+# Each reference link copies the destination and title of its definition, so a
+# long definition used many times makes the output quadratic in the input. As
+# cmark does, limit the total length of the destinations and titles copied in a
+# document to its own length, or to this many characters if the document is
+# shorter (cmark allows 100,000). Past the limit, a reference is left as text,
+# as if its label were not defined.
+MIN_REF_EXPANSION_LIMIT = 1_000_000
 
 
 class ParseError(ValueError):
     """Raised when parsing fails."""
+
+
+class _RefExpansionBudget:
+    """The length that reference links of a document may still copy from their
+    definitions, see ``MIN_REF_EXPANSION_LIMIT``.
+    """
+
+    def __init__(self, limit: int) -> None:
+        self.remaining = limit
+
+    def spend(self, size: int) -> bool:
+        if size > self.remaining:
+            return False
+        self.remaining -= size
+        return True
 
 
 def parse(
@@ -61,9 +83,14 @@ def parse(
         filled with source positions.
     """
 
+    budget = getattr(source.context, "ref_expansion_budget", None)
+    if budget is None:
+        budget = source.context.ref_expansion_budget = _RefExpansionBudget(
+            max(len(source._buffer), MIN_REF_EXPANSION_LIMIT)
+        )
     # A raw list of elements that may contain overlaps.
     tokens: list[Token] = []
-    for m in find_links_or_emphs(text, source.root.link_ref_defs):
+    for m in find_links_or_emphs(text, source.root.link_ref_defs, budget):
         m.element_type = source.parser.inline_elements[m.etype]
         tokens.append(Token(_LinkOrEmph, m, text, fallback, positions))
 
@@ -220,18 +247,23 @@ class Token:
 
 
 def find_links_or_emphs(
-    text: str, link_ref_defs: dict[str, tuple[str, str]]
+    text: str,
+    link_ref_defs: dict[str, tuple[str, str]],
+    ref_budget: _RefExpansionBudget | None = None,
 ) -> list[MatchObj]:
     """Fink links/images or emphasis from text.
 
     :param text: the original text.
     :param link_ref_defs: a mapping of link ref definitions.
+    :param ref_budget: the length reference links may still copy from their
+        definitions, unlimited if not given.
     :returns: an iterable of match object.
     """
     delimiters_re = re.compile(r"(?:!?\[|\*+|_+)")
     special_re = re.compile(r"[\\`\]!\[*_]")
     i = 0
     delimiters: list[Delimiter] = []
+    brackets = _BracketStack()
     escape = False
     matches: list[MatchObj] = []
     code_spans = {m.start(): m.end() for m in patterns.find_code_spans(text)}
@@ -246,7 +278,9 @@ def find_links_or_emphs(
         elif i in code_spans:
             i = code_spans[i]
         elif text[i] == "]":
-            node = look_for_image_or_link(text, delimiters, i, link_ref_defs, matches)
+            node = look_for_image_or_link(
+                text, delimiters, i, link_ref_defs, matches, brackets, ref_budget
+            )
             if node:
                 i = node.end()
                 matches.append(node)
@@ -255,14 +289,75 @@ def find_links_or_emphs(
         else:
             m = delimiters_re.match(text, i)
             if m:
-                delimiters.append(Delimiter(m, text))
+                d = Delimiter(m, text)
+                delimiters.append(d)
+                if d.content in ("[", "!["):
+                    brackets.items.append(d)
                 i = m.end()
             else:
                 # Jump to the next character that can start a token.
                 m = special_re.search(text, i + 1)
                 i = m.start() if m else len(text)
+    brackets.purge(delimiters)
     process_emphasis(text, delimiters, None, matches)
     return matches
+
+
+class _BracketStack:
+    """The open brackets (``[`` and ``![``) of the delimiter stack, so that a
+    closing bracket finds its opener without walking past emphasis delimiters.
+
+    Every ``[`` in ``items[:inactive]`` has already been deactivated by a link,
+    so the next link only needs to deactivate the brackets above that floor.
+    """
+
+    def __init__(self) -> None:
+        self.items: list[Delimiter] = []
+        self.inactive = 0
+        #: Whether an opener was dropped without being removed from the
+        #: delimiter stack, see :meth:`drop`.
+        self.dropped = False
+
+    def pop(self) -> None:
+        self.items.pop()
+        self.inactive = min(self.inactive, len(self.items))
+
+    def drop(self) -> None:
+        """Pop an opener that makes no link.
+
+        It is left in the delimiter stack, where finding it would cost a walk
+        past the emphasis delimiters above it. Emphasis processing must not
+        see it, though, since it counts positions in that stack, so
+        :meth:`purge` removes it before any emphasis processing that covers
+        it: the part above a link's opener, or the whole text at the end.
+        """
+        self.pop()
+        self.dropped = True
+
+    def purge(self, delimiters: list[Delimiter], start: int | None = None) -> None:
+        """Remove the dropped openers from the delimiter stack.
+
+        With ``start``, only ``delimiters[start:]`` is purged, which the caller
+        knows to hold no opener that is still in the bracket stack.
+        """
+        if not self.dropped:
+            return
+        if start is not None:
+            delimiters[start:] = [
+                d for d in delimiters[start:] if d.content not in ("[", "![")
+            ]
+            return
+        live = {id(d) for d in self.items}
+        delimiters[:] = [
+            d for d in delimiters if d.content not in ("[", "![") or id(d) in live
+        ]
+        self.dropped = False
+
+    def deactivate(self) -> None:
+        for d in self.items[self.inactive :]:
+            if d.content == "[":
+                d.active = False
+        self.inactive = len(self.items)
 
 
 def look_for_image_or_link(
@@ -271,38 +366,51 @@ def look_for_image_or_link(
     close: int,
     link_ref_defs: dict[str, tuple[str, str]],
     matches: list[MatchObj],
+    brackets: _BracketStack,
+    ref_budget: _RefExpansionBudget | None = None,
 ) -> MatchObj | None:
-    for i in range(len(delimiters) - 1, -1, -1):
-        d = delimiters[i]
-        if d.content not in ("[", "!["):
-            continue
-        if not d.active:
-            break  # break to remove the delimiter and return None
-        link_text = Group(d.end, close, text[d.end : close])
-        assert link_text.text is not None
-        etype = "Image" if d.content == "![" else "Link"
-        match = _expect_inline_link(text, close + 1) or _expect_reference_link(
-            text, close + 1, link_text.text, link_ref_defs
-        )
-        # Checked after the cheaper test above: in a long run of brackets, the
-        # link text grows with each closing bracket.
-        if not match or not _is_legal_link_text(link_text.text):  # not a link
-            break
-        rv = MatchObj(etype, text, d.start, match[2], link_text, match[0], match[1])
-        process_emphasis(text, delimiters, i, matches)
-        if etype == "Link":
-            for d in delimiters[:i]:
-                if d.content == "[":
-                    d.active = False
-        del delimiters[i]
-        return rv
-
-    else:
+    if not brackets.items:
         # no matching opener is found
         return None
-
+    d = brackets.items[-1]
+    if not d.active:
+        brackets.drop()
+        return None
+    link_text = Group(d.end, close, text[d.end : close])
+    assert link_text.text is not None
+    etype = "Image" if d.content == "![" else "Link"
+    match = _expect_inline_link(text, close + 1)
+    ref_size = 0
+    if not match:
+        match = _expect_reference_link(text, close + 1, link_text.text, link_ref_defs)
+        if match:
+            ref_size = len(match[0].text or "") + len(match[1].text or "")
+    # Checked after the cheaper test above: in a long run of brackets, the
+    # link text grows with each closing bracket.
+    if (
+        not match
+        or not _is_legal_link_text(link_text.text)
+        or ref_size
+        and ref_budget is not None
+        and not ref_budget.spend(ref_size)
+    ):  # not a link
+        brackets.drop()
+        return None
+    rv = MatchObj(etype, text, d.start, match[2], link_text, match[0], match[1])
+    # Every delimiter above the opener is removed by process_emphasis(), which
+    # pays for this search.
+    i = len(delimiters) - 1
+    while delimiters[i] is not d:
+        i -= 1
+    # Any bracket above the opener is one that was dropped; emphasis
+    # processing must not see it.
+    brackets.purge(delimiters, i + 1)
+    process_emphasis(text, delimiters, i, matches)
     del delimiters[i]
-    return None
+    brackets.pop()
+    if etype == "Link":
+        brackets.deactivate()
+    return rv
 
 
 _CODE_SPAN = re.compile(r"(?<!`)(`+)(?!`)([\s\S]+?)(?<!`)\1(?!`)")

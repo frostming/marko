@@ -152,10 +152,11 @@ class Element:
         try:
             from objprint import objstr
         except ImportError:
-            from pprint import pformat
-
+            # Not pprint.pformat: it calls repr() on each child more than once
+            # to measure it, and the children's repr does the same, so the
+            # time doubles with each level of nesting.
             if hasattr(self, "children"):
-                children = f" children={pformat(self.children)}"
+                children = f" children={self.children!r}"
             else:
                 children = ""
 

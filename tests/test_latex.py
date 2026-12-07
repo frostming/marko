@@ -239,7 +239,7 @@ def test_render_links():
         \\documentclass{article}
         \\begin{document}
         \\href{https://github.com/frostming/marko}{marko}: A markdown parser with high extensibility,
-        see \\href{https://github.com/frostming/marko#extensions}{Extensions} for details.
+        see \\href{https://github.com/frostming/marko\\#extensions}{Extensions} for details.
 
         Documentation: \\url{https://marko-py.readthedocs.io/en/latest/}.
 
@@ -375,3 +375,66 @@ def test_render_unmatched_footnote_ref():
 def _assert_latex_footnotes(markdown: str, latex: str):
     md = Markdown(renderer=LatexRenderer, extensions=["footnote"])
     assert md.convert(dedent(markdown)) == dedent(latex)
+
+
+def _render_body(markdown: str) -> str:
+    latex = Markdown(renderer=LatexRenderer).convert(markdown)
+    return latex.split("\\begin{document}\n", 1)[1]
+
+
+def test_code_block_body_cannot_end_its_environment():
+    body = _render_body("```py\n\\end{lstlisting}\n\\input{/etc/passwd}\n```\n")
+    assert body == (
+        "\\begin{lstlisting}[language=py]\n"
+        "\\end {lstlisting}\n\\input{/etc/passwd}\n"
+        "\\end{lstlisting}\n\\end{document}\n"
+    )
+    body = _render_body("    \\end{verbatim}\n    \\input{/etc/passwd}\n")
+    assert body == (
+        "\\begin{verbatim}\n"
+        "\\end {verbatim}\n\\input{/etc/passwd}\n"
+        "\\end{verbatim}\n\\end{document}\n"
+    )
+
+
+def test_code_block_body_keeps_other_end_commands():
+    body = _render_body("```\n\\end{itemize} \\end {lstlisting}\n```\n")
+    assert "\\end{itemize} \\end {lstlisting}\n\\end{lstlisting}" in body
+
+
+def test_fenced_code_language_cannot_add_listing_options():
+    body = _render_body("```py,escapechar=!\n!\\input{/etc/passwd}!\n```\n")
+    assert body.startswith("\\begin{lstlisting}\n")
+    body = _render_body("```py]\\input{/etc/passwd}\nx\n```\n")
+    assert body.startswith("\\begin{lstlisting}\n")
+
+
+def test_fenced_code_language_names():
+    for lang in ("Python", "C++", "[Sharp]C", "x86-64"):
+        body = _render_body(f"```{lang}\nx\n```\n")
+        assert body.startswith(f"\\begin{{lstlisting}}[language={lang}]\n")
+
+
+def test_link_destinations_cannot_end_their_argument():
+    assert _render_body("[t](x}\\input{/etc/passwd})\n") == (
+        "\\href{x\\%7D\\%5Cinput\\%7B/etc/passwd\\%7D}{t}\n\\end{document}\n"
+    )
+    assert _render_body("<http://x}\\input{/etc/passwd}>\n") == (
+        "\\url{http://x\\%7D\\%5Cinput\\%7B/etc/passwd\\%7D}\n\\end{document}\n"
+    )
+    assert _render_body("![a](x}\\input{/etc/passwd})\n") == (
+        "\\includegraphics{x\\%7D\\%5Cinput\\%7B/etc/passwd\\%7D}\n\\end{document}\n"
+    )
+    # ^^5c is a backslash to TeX
+    assert _render_body("![a](x^^5cinput)\n") == (
+        "\\includegraphics{x\\%5E\\%5E5cinput}\n\\end{document}\n"
+    )
+
+
+def test_link_destination_escapes():
+    assert _render_body("[t](<http://e.com/a b%20c#frag>)\n") == (
+        "\\href{http://e.com/a\\%20b\\%20c\\#frag}{t}\n\\end{document}\n"
+    )
+    assert _render_body("![i](dir/img_1.png)\n") == (
+        "\\includegraphics{dir/img_1.png}\n\\end{document}\n"
+    )
