@@ -23,6 +23,7 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
           cache: true
+          cache-restore-exact-match: true
           allow-python-prereleases: true
 
       - name: Install dependencies
