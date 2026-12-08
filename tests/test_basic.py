@@ -223,6 +223,13 @@ class TestBasic:
         text = f"a\n{whitespace}\nb"
         assert marko.convert(text) == f"<p>a\n{whitespace}\nb</p>\n"
 
+    @pytest.mark.parametrize("whitespace", [" ", "　", " ", "\v", "\f"])
+    @pytest.mark.parametrize("marker", ["***", "---", "___"])
+    def test_thematic_break_ends_with_a_space_or_a_tab_only(self, marker, whitespace):
+        text = f"{marker}{whitespace}"
+        assert marko.convert(text) == f"<p>{html.escape(text, quote=False)}</p>\n"
+        assert marko.convert(f"{marker} \t") == "<hr />\n"
+
     @pytest.mark.parametrize("whitespace", ["\u00a0", "\u3000", "\u2003", "\v", "\f"])
     def test_heading_marker_needs_a_space_or_a_tab(self, whitespace):
         # Only a space or a tab ends the "#": any other whitespace is text, so
