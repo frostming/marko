@@ -317,6 +317,17 @@ class TestBasic:
     def test_declaration_html_block_needs_a_letter(self, text):
         assert marko.convert(text).startswith("<p>&lt;!")
 
+    @pytest.mark.parametrize("whitespace", [" ", "　", " ", "\v", "\f"])
+    @pytest.mark.parametrize("fence", ["```", "~~~"])
+    def test_closing_fence_ends_with_a_space_or_a_tab_only(self, fence, whitespace):
+        closing = f"{fence}{whitespace}"
+        assert marko.convert(f"{fence}\nx\n{closing}\ny\n{fence}\n") == (
+            f"<pre><code>x\n{closing}\ny\n</code></pre>\n"
+        )
+        assert marko.convert(f"{fence}\nx\n{fence} \t\n") == (
+            "<pre><code>x\n</code></pre>\n"
+        )
+
     @pytest.mark.parametrize(
         "text, html",
         [
