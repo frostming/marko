@@ -112,18 +112,9 @@ class TestBasic:
 
     @pytest.mark.parametrize("tail", ["x", "#", "\\#"])
     def test_atx_heading_with_long_space_run_scales_linearly(self, tail):
-        def best_of_three(text):
-            best = float("inf")
-            for _ in range(3):
-                start = time.perf_counter()
-                marko.convert(text)
-                best = min(best, time.perf_counter() - start)
-            return best
-
-        ratio = best_of_three("#" + " " * 32000 + tail) / best_of_three(
-            "#" + " " * 8000 + tail
+        assert_scales_linearly(
+            marko.parse, "#" + " " * 8000 + tail, "#" + " " * 32000 + tail
         )
-        assert ratio < 8, f"4x the spaces took {ratio:.1f}x the time"
 
     @pytest.mark.parametrize(
         "text, html",
