@@ -644,6 +644,9 @@ class Delimiter:
         self.start = match.start()
         self.end = match.end()
         self.content = match.group()
+        # The "multiple of 3" rule uses the length of the whole delimiter run,
+        # not what is left of it after earlier matches removed some delimiters.
+        self.run_length = len(self.content)
         self.text = text
         self.active = True
         if self.content[0] in ("*", "_"):
@@ -698,8 +701,8 @@ class Delimiter:
         return not (
             self.content[0] != other.content[0]
             or (self.can_open and self.can_close or other.can_open and other.can_close)
-            and len(self.content + other.content) % 3 == 0
-            and not all(len(d.content) % 3 == 0 for d in [self, other])
+            and (self.run_length + other.run_length) % 3 == 0
+            and not all(d.run_length % 3 == 0 for d in [self, other])
         )
 
     def remove(self, n: int, left: bool = False) -> bool:
