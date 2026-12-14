@@ -5,20 +5,23 @@ on:
     tags:
       - "*"
 
+permissions:
+  contents: read
+
 jobs:
   release-pypi:
     name: release-pypi
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: '3.12'
       - name: Build artifacts
         run: |
-          pipx run build
+          pipx run build==1.6.1
       - name: Test Build
         run: |
           python3 -m venv fresh_env
@@ -28,4 +31,4 @@ jobs:
           [[ $output == "<h1>hello world</h1>" ]] || false
       - name: Upload to Pypi
         run: |
-          pipx run twine upload --username __token__ --password ${{ secrets.PYPI_TOKEN }} dist/*
+          pipx run twine==7.0.0 upload --username __token__ --password ${{ secrets.PYPI_TOKEN }} dist/*
