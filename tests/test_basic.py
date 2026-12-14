@@ -382,6 +382,18 @@ class TestBasic:
         # opens a code span, in the paragraph and when links are searched for
         assert marko.convert(text) == html
 
+    @pytest.mark.parametrize(
+        "text, html",
+        [
+            ("*a***a*\n", "<p><em>a</em>*<em>a</em></p>\n"),
+            ("*foo***bar*\n", "<p><em>foo</em>*<em>bar</em></p>\n"),
+        ],
+    )
+    def test_rule_of_three_uses_the_whole_delimiter_run(self, text, html):
+        # After `***` closes the first `*`, the `**` left of it still belongs
+        # to a run of 3, so it can close with the last `*` (3 + 1 = 4)
+        assert marko.convert(text) == html
+
     def test_long_paragraph_with_many_links_and_emphasis(self):
         text = " ".join(f"*e{i}* [l{i}](/u{i}) `c` \\* x" for i in range(200))
         html = marko.convert(text)
