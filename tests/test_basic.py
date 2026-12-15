@@ -4,7 +4,6 @@ import html
 import re
 import sys
 import textwrap
-import time
 
 import pytest
 
@@ -54,16 +53,7 @@ class TestBasic:
         def make(n):
             return re.sub(r"\{n:(.*?)\}", lambda m: m.group(1) * n, template)
 
-        def best_of_three(n):
-            best = float("inf")
-            for _ in range(3):
-                start = time.perf_counter()
-                marko.convert(make(n))
-                best = min(best, time.perf_counter() - start)
-            return best
-
-        ratio = best_of_three(6000) / best_of_three(1500)
-        assert ratio < 8, f"4x the brackets took {ratio:.1f}x the time"
+        assert_scales_linearly(marko.convert, make(1500), make(6000))
 
     def test_reference_link_expansion_is_limited(self):
         # One long definition used many times would make output quadratic in
@@ -85,16 +75,10 @@ class TestBasic:
         assert "<a" not in marko.convert(f"[a]({too_deep})")
 
     def test_space_run_after_a_newline_scales_linearly(self):
-        def best_of_three(n):
-            best = float("inf")
-            for _ in range(3):
-                start = time.perf_counter()
-                marko.convert("a\nb" + " " * n + "c")
-                best = min(best, time.perf_counter() - start)
-            return best
+        def make(n):
+            return "a\nb" + " " * n + "c"
 
-        ratio = best_of_three(16000) / best_of_three(4000)
-        assert ratio < 8, f"4x the spaces took {ratio:.1f}x the time"
+        assert_scales_linearly(marko.convert, make(4000), make(16000))
 
     def test_line_breaks_after_spaces_and_backslashes(self):
         text = "a \nb  \nc\\  \nd \\\ne\\\\\nf\ng   \\\nh"
