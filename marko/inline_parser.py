@@ -466,9 +466,9 @@ def _parse_link_dest_title(
         i = start
         while i < len(link_text):
             c = link_text[i]
-            if escaped:
+            if escaped and c not in WHITESPACE:
                 escaped = False
-            elif c == "\\":
+            elif c == "\\" and not escaped:
                 escaped = True
             elif c in WHITESPACE:
                 break
