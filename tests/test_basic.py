@@ -349,6 +349,26 @@ class TestBasic:
     @pytest.mark.parametrize(
         "text, html",
         [
+            ("```\nfoo", "<pre><code>foo\n</code></pre>\n"),
+            (
+                "~~~ py\nfoo\nbar",
+                '<pre><code class="language-py">foo\nbar\n</code></pre>\n',
+            ),
+            (
+                "> ```\n> foo",
+                "<blockquote>\n<pre><code>foo\n</code></pre>\n</blockquote>\n",
+            ),
+            ("<div>\nfoo", "<div>\nfoo\n"),
+            ("- <div>foo", "<ul>\n<li>\n<div>foo\n</li>\n</ul>\n"),
+        ],
+    )
+    def test_block_at_end_of_input_without_newline(self, text, html):
+        assert marko.convert(text) == html
+        assert marko.convert(text + "\n") == html
+
+    @pytest.mark.parametrize(
+        "text, html",
+        [
             (
                 '[x](/u\\&amp; "t\\&ouml;")',
                 '<p><a href="/u&amp;amp%3B" title="t&amp;ouml;">x</a></p>\n',
