@@ -321,6 +321,8 @@ class FencedCode(BlockElement):
                 line = line[prefix_len:]
             else:
                 line = line.lstrip()
+            if not line.endswith("\n"):
+                line += "\n"
             lines.append(line)
         return parse_info.lang, parse_info.extra, "".join(lines)
 
@@ -393,6 +395,8 @@ class HTMLBlock(BlockElement):
             line = source.next_line()
             if line is None:
                 break
+            if not line.endswith("\n"):
+                line += "\n"
             lines.append(line)
             if source.context.html_end is not None:
                 if source.context.html_end.search(line):
