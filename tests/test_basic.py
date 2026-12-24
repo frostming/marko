@@ -1222,3 +1222,13 @@ def test_block_children_are_not_shared_between_elements():
 def test_bracket_in_code_span_of_link_text(text, html):
     # A bracket inside a code span is code and does not unbalance the link text.
     assert marko.convert(text).strip() == f"<p>{html}</p>"
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["# # #\n", "# Title # #\n", "## \\# #\n", "Issue #\n---\n", "C ##\n===\n"],
+)
+def test_markdown_renderer_heading_trailing_hash(text):
+    # Trailing "#"s of the content must not turn into a closing sequence.
+    markdown = marko.Markdown(renderer=MarkdownRenderer)
+    assert marko.convert(markdown(text)) == marko.convert(text)
