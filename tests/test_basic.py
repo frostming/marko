@@ -207,6 +207,21 @@ class TestBasic:
         text = f"a\n{whitespace}\nb"
         assert marko.convert(text) == f"<p>a\n{whitespace}\nb</p>\n"
 
+    @pytest.mark.parametrize("whitespace", ["\u00a0", "\u3000", "\u2003", "\v", "\f"])
+    def test_paragraph_is_stripped_of_spaces_and_tabs_only(self, whitespace):
+        # U+3000 indents the first line of a paragraph in Chinese and Japanese text
+        line = f"{whitespace}foo{whitespace}"
+        assert marko.convert(f"  {line} \t") == f"<p>{line}</p>\n"
+        assert marko.convert(f"{line}\n{line}") == f"<p>{line}\n{line}</p>\n"
+        assert marko.convert(f"- {line}") == f"<ul>\n<li>{line}</li>\n</ul>\n"
+        assert marko.convert(whitespace) == f"<p>{whitespace}</p>\n"
+
+    @pytest.mark.parametrize("whitespace", ["\u00a0", "\u3000", "\u2003", "\v", "\f"])
+    def test_setext_heading_is_stripped_of_spaces_and_tabs_only(self, whitespace):
+        line = f"{whitespace}foo{whitespace}"
+        assert marko.convert(f"  {line} \t\n===") == f"<h1>{line}</h1>\n"
+        assert marko.convert(f"{line}\n{line}\n---") == f"<h2>{line}\n{line}</h2>\n"
+
     @pytest.mark.parametrize("whitespace", [" ", "　", " ", "\v", "\f"])
     @pytest.mark.parametrize("marker", ["***", "---", "___"])
     def test_thematic_break_ends_with_a_space_or_a_tab_only(self, marker, whitespace):

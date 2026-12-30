@@ -119,8 +119,8 @@ def _build_inline_positions(
     positions in the source text.
     """
     runs: list[tuple[int, int]] = []
-    for i, (line, base) in enumerate(zip(lines, line_starts)):
-        stripped = line.lstrip() if i == 0 else line.lstrip(" \t")
+    for line, base in zip(lines, line_starts):
+        stripped = line.lstrip(" \t")
         leading = len(line) - len(stripped)
         runs.append((base + leading, len(stripped)))
     return _SourceMap(runs)
@@ -199,7 +199,7 @@ class SetextHeading(BlockElement):
         line_starts = getattr(lines, "line_starts", None)
         underline = lines.pop()
         self.level = 1 if underline.strip()[0] == "=" else 2
-        self.inline_body = "".join(line.lstrip() for line in lines).strip()
+        self.inline_body = "".join(line.lstrip(" \t") for line in lines).rstrip(" \t\n")
         if line_starts is not None:
             self._inline_positions = _build_inline_positions(
                 lines, line_starts[: len(lines)]
@@ -412,10 +412,7 @@ class Paragraph(BlockElement):
     pattern = re.compile(r"[^\n]+$\n?", flags=re.MULTILINE)
 
     def __init__(self, lines: list[str]) -> None:
-        str_lines = "".join(
-            line.lstrip() if i == 0 else line.lstrip(" \t")
-            for i, line in enumerate(lines)
-        ).rstrip(" \t\n")
+        str_lines = "".join(line.lstrip(" \t") for line in lines).rstrip(" \t\n")
         self.inline_body = str_lines
         self._tight = False
         line_starts = getattr(lines, "line_starts", None)
