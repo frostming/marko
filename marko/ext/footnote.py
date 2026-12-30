@@ -32,6 +32,7 @@ class Document(block.Document):
 class FootnoteDef(block.BlockElement):
     pattern = re.compile(r" {,3}\[\^([^\]\n]+)\]:[^\n\S]*(?=\S| {4})")
     priority = 6
+    breaks_paragraph = True
 
     def __init__(self, match, prefix=None):
         self.label = helpers.normalize_label(match.group(1))
