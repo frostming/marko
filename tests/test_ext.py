@@ -29,6 +29,26 @@ class TestFootnote:
         assert f'id="fnref-{escaped}"' in result
         assert f'<a href="#fnref-{escaped}" class="footnote">' in result
 
+    def test_consecutive_footnote_defs(self):
+        # A definition on the line after another definition starts a new
+        # footnote instead of continuing the previous one's paragraph.
+        result = self.markdown("a[^1] b[^2]\n\n[^1]: one\n[^2]: two\n")
+        assert '<a href="#fn-1">1</a>' in result
+        assert '<a href="#fn-2">2</a>' in result
+        assert '<li id="fn-1">\n<p>one' in result
+        assert '<li id="fn-2">\n<p>two' in result
+        assert "[^2]: two" not in result
+
+    def test_footnote_def_after_indented_continuation(self):
+        result = self.markdown("a[^1] b[^2]\n\n[^1]: one\n    cont\n[^2]: two\n")
+        assert "<p>one\ncont" in result
+        assert '<li id="fn-2">\n<p>two' in result
+
+    def test_consecutive_footnote_defs_in_blockquote(self):
+        result = self.markdown("> a[^1]\n>\n> [^1]: one\n> [^2]: two\n\nb[^2]\n")
+        assert '<a href="#fn-2">2</a>' in result
+        assert '<li id="fn-2">\n<p>two' in result
+
     def test_footnote_ref_in_image_alt_text(self):
         result = self.markdown("![a[^x]b](/img.png)\n\n[^x]: note\n")
         assert '<img src="/img.png" alt="ab" />' in result
