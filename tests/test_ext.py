@@ -1,8 +1,9 @@
-import time
+from itertools import count
 
 import pytest
 
 from marko import Markdown
+from tests.timing import assert_scales_linearly
 
 
 class TestFootnote:
@@ -71,33 +72,19 @@ class TestFootnote:
     def test_nested_footnote_defs_scale_polynomially(self, make, depth):
         # Each level's continuation prefix " {1,4}" used to be retried in every
         # split of the spaces between levels, exponential in the depth.
-        def best_of_three(d):
-            best = float("inf")
-            for _ in range(3):
-                start = time.perf_counter()
-                self.markdown(make(d))
-                best = min(best, time.perf_counter() - start)
-            return best
-
-        ratio = best_of_three(depth * 2) / best_of_three(depth)
-        assert ratio < 8, f"2x the depth took {ratio:.1f}x the time"
+        assert_scales_linearly(self.markdown, make(depth), make(depth * 2))
 
     @pytest.mark.parametrize("char", ["a", "\t"])
     def test_long_label_with_nested_lists_scales_linearly(self, char):
         # Mapping a prefix end back into the line used to expand every slice of
         # the line, once per nested level.
-        def best_of_three(n):
-            best = float("inf")
-            for i in range(3):
-                # A new label each time, so no cached prefix match is reused.
-                text = f"[^{i}{char * n}]: " + "- " * 100 + "x\n"
-                start = time.perf_counter()
-                self.markdown(text)
-                best = min(best, time.perf_counter() - start)
-            return best
+        labels = count()
 
-        ratio = best_of_three(4000) / best_of_three(1000)
-        assert ratio < 8, f"4x the label took {ratio:.1f}x the time"
+        def convert(n):
+            # A new label each time, so no cached prefix match is reused.
+            self.markdown(f"[^{next(labels)}{char * n}]: " + "- " * 100 + "x\n")
+
+        assert_scales_linearly(convert, 1000, 4000)
 
     def test_non_footnote(self):
         result = self.markdown("foo[^1]")
@@ -330,20 +317,9 @@ class TestGFMTable:
         ["a{ws}b", "a{ws}b|", "|a{ws}b|\n|-|\n", "|a|\n|-|\n|a{ws}b\n"],
     )
     def test_whitespace_run_in_row_scales_linearly(self, template):
-        import time
-
-        def best_of_three(text):
-            best = float("inf")
-            for _ in range(3):
-                start = time.perf_counter()
-                self.gfm.convert(text)
-                best = min(best, time.perf_counter() - start)
-            return best
-
         small = template.format(ws=" " * 5000)
         large = template.format(ws=" " * 20000)
-        ratio = best_of_three(large) / best_of_three(small)
-        assert ratio < 8, f"4x the whitespace took {ratio:.1f}x the time"
+        assert_scales_linearly(self.gfm.convert, small, large)
 
     def test_cells_are_stripped(self):
         html = self.gfm.convert("| a \\| b |\tc\t|\n|-|-|\n|  x  |  |\n")
@@ -394,17 +370,10 @@ class TestGFMLimits:
         assert self.md_html(text) == f"<p>{html}</p>\n"
 
     def test_email_autolink_scales_linearly(self):
-        def best_of_three(n):
-            text = "a_." * n + "@" + "a_." * n + "-"
-            best = float("inf")
-            for _ in range(3):
-                start = time.perf_counter()
-                self.md_html(text)
-                best = min(best, time.perf_counter() - start)
-            return best
+        def make(n):
+            return "a_." * n + "@" + "a_." * n + "-"
 
-        ratio = best_of_three(400) / best_of_three(100)
-        assert ratio < 8, f"4x the text took {ratio:.1f}x the time"
+        assert_scales_linearly(self.md_html, make(100), make(400))
 
     @pytest.mark.parametrize(
         "text, html",
@@ -425,14 +394,7 @@ class TestGFMLimits:
         assert self.md_html(text) == html
 
     def test_tagfilter_scales_linearly(self):
-        def best_of_three(n):
-            text = "<div>" + " " * n + "x\n"
-            best = float("inf")
-            for _ in range(3):
-                start = time.perf_counter()
-                self.md_html(text)
-                best = min(best, time.perf_counter() - start)
-            return best
+        def make(n):
+            return "<div>" + " " * n + "x\n"
 
-        ratio = best_of_three(16000) / best_of_three(4000)
-        assert ratio < 8, f"4x the spaces took {ratio:.1f}x the time"
+        assert_scales_linearly(self.md_html, make(4000), make(16000))
