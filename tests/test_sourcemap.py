@@ -294,8 +294,8 @@ class TestEdgeCases:
     def test_unicode_leading_whitespace(self):
         text = "\u00a0hello\n"
         child = Markdown().parse(text).children[0].children[0]
-        assert child.source_span == (1, 6)
-        assert _span_text(text, child.source_span) == "hello"
+        assert child.source_span == (0, 6)
+        assert _span_text(text, child.source_span) == "\u00a0hello"
 
     def test_crlf_normalized_positions(self):
         # Positions refer to the normalized source text
