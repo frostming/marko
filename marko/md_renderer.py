@@ -251,13 +251,9 @@ class MarkdownRenderer(Renderer):
         return result
 
     def render_heading(self, element: block.Heading) -> str:
-        result = (
-            self._prefix
-            + "#" * element.level
-            + " "
-            + self.render_children(element)
-            + "\n"
-        )
+        # Escape trailing "#"s, or they would be read as the closing sequence
+        children = re.sub(r"(?<![^ \t])(#+)$", r"\\\1", self.render_children(element))
+        result = self._prefix + "#" * element.level + " " + children + "\n"
         self._prefix = self._second_prefix
         return result
 
