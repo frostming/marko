@@ -18,14 +18,24 @@ class Paragraph(block.Paragraph):
     _task_list_item_pattern = re.compile(r"(\[[\sxX]\])\s+\S")
     override = True
 
-    def __init__(self, lines):
-        super().__init__(lines)
+    def _parse_task_marker(self) -> None:
         m = self._task_list_item_pattern.match(self.inline_body)
         if m:
             self.checked = m.group(1)[1:-1].lower() == "x"
             self.inline_body = self.inline_body[m.end(1) :]
             if self._inline_positions is not None:
                 self._inline_positions = self._inline_positions[m.end(1) :]
+
+
+class ListItem(block.ListItem):
+    override = True
+
+    @classmethod
+    def parse(cls, source: Source) -> block.ListItem:
+        item = super().parse(source)
+        if item.children and isinstance(item.children[0], Paragraph):
+            item.children[0]._parse_task_marker()
+        return item
 
 
 class Strikethrough(inline.InlineElement):
