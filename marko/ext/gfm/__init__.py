@@ -23,6 +23,7 @@ from . import elements, renderer
 GFM = MarkoExtension(
     elements=[
         elements.Paragraph,
+        elements.ListItem,
         elements.Strikethrough,
         elements.Url,
         elements.Table,

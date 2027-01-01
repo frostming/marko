@@ -210,6 +210,30 @@ class TestCodeHilite:
         assert ">3<" in result.replace(" ", "")
 
 
+class TestGFMTaskList:
+    @pytest.mark.parametrize(
+        "text, expected",
+        [
+            (
+                "[X] marks the spot.\n\n[X]: /map",
+                '<a href="/map">X</a> marks the spot.',
+            ),
+            ("[ ] plain", "[ ] plain"),
+            ("- a\n\n  [x] second paragraph", "[x] second paragraph"),
+            ("- > [x] quoted", "[x] quoted"),
+            ("- # title\n\n  [ ] plain", "[ ] plain"),
+        ],
+    )
+    def test_marker_outside_first_list_item_block(self, text, expected):
+        from marko.ext.gfm import gfm
+
+        assert f"<p>{expected}</p>" in gfm(text)
+
+    def test_footnote(self):
+        markdown = Markdown(extensions=["gfm", "footnote"])
+        assert "<p>[x] note" in markdown("See[^1].\n\n[^1]: [x] note")
+
+
 class TestGFMAlert:
     def setup_method(self):
         from marko import Markdown
